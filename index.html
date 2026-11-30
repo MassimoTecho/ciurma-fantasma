@@ -112,22 +112,70 @@ function beep(f,d=.08,type='square',to){if(!ac)return;const o=ac.createOscillato
  o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);
  v.gain.setValueAtTime(.06,t);v.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(v).connect(ac.destination);o.start(t);o.stop(t+d)}
 
-/* musica originale marinaresca in re minore, 6 crome per battuta, 0 = pausa. Più veloce contro il boss */
-const MEL=[62,0,69,69,67,65, 64,0,60,64,67,0, 65,64,65,69,0,72, 74,72,69,65,62,0,
- 70,0,74,77,74,70, 72,0,69,65,69,0, 67,70,69,67,64,61, 62,0,69,62,0,0];
-const BASS=[38,36,41,38,46,41,45,38],CHORD=[[57,62,65],[55,60,64],[57,60,65],[57,62,65],[58,62,65],[57,60,65],[57,61,64],[57,62,65]];
-let musicOn=true,musBus,step=0,nextT=0;
-function note(m,t,d,type,vol){const o=ac.createOscillator(),v=ac.createGain();o.type=type;o.frequency.value=440*2**((m-69)/12);
- v.gain.setValueAtTime(.0001,t);v.gain.exponentialRampToValueAtTime(vol,t+.015);v.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(v).connect(musBus);o.start(t);o.stop(t+d+.02)}
+/* musica originale "Abisso arcade" in re minore: strofa (8 battute) + ritornello (8 battute), 16 sedicesimi per battuta.
+   Un solo motivo breve ("ta-ta TAA") che torna su accordi diversi, così resta in testa.
+   Melodia = coppie [nota midi, durata in sedicesimi], 0 = pausa. Contro il boss accelera. */
+const M1=[62,3,62,1,69,4,67,2,65,2,64,4];
+const TUNE=[
+ // strofa
+ M1,[58,3,58,1,65,4,64,2,62,2,60,4],M1,[61,3,64,1,69,4,67,2,64,2,61,4],
+ M1,[65,3,65,1,70,4,69,2,67,2,65,4],[67,3,67,1,70,4,69,2,67,2,65,2,64,2],[61,4,64,4,69,8],
+ // ritornello
+ [69,6,69,2,74,8],[70,6,69,2,65,8],[67,6,67,2,72,8],[73,6,70,2,69,8],
+ [69,6,74,2,77,8],[77,4,74,4,70,8],[70,4,69,4,67,4,70,4],[69,8,0,2,69,2,73,2,76,2]];
+const CH={Dm:[38,57,62,65],Bb:[34,58,62,65],C:[36,55,60,64],A:[33,57,61,64],Gm:[31,55,58,62]};
+const PROG='Dm Bb Dm A Dm Bb Gm A Dm Bb C A Dm Bb Gm A'.split(' ').map(n=>CH[n]);
+const LEAD=[];TUNE.forEach((b,n)=>{let at=n*16;for(let i=0;i<b.length;i+=2){if(b[i])LEAD[at]=[b[i],b[i+1]];at+=b[i+1]}});
+const PASSO=.107,PASSO_BOSS=.09;
+let musicOn=true,musBus,echo,hiss,step=0,nextT=0;
+const hz=m=>440*2**((m-69)/12);
+function mixer(){musBus=ac.createGain();musBus.gain.value=musicOn?1:0;
+ const c=ac.createDynamicsCompressor();c.threshold.value=-16;c.ratio.value=4;musBus.connect(c);c.connect(ac.destination);
+ echo=ac.createDelay(1);echo.delayTime.value=PASSO*3;const back=ac.createGain(),wet=ac.createGain();back.gain.value=.35;wet.gain.value=.3;
+ echo.connect(back);back.connect(echo);echo.connect(wet);wet.connect(musBus);
+ fruscio()}
+function fruscio(){if(hiss)return hiss;hiss=ac.createBuffer(1,ac.sampleRate*.4|0,ac.sampleRate);const s=hiss.getChannelData(0);for(let i=0,r=7;i<s.length;i++){r=r*16807%2147483647;s[i]=r/1073741824-1}return hiss}
+/* effetti: vanno dritti all'uscita, quindi si sentono anche con la musica spenta */
+function fx(t,d,type,f,to,vol,rumore){if(!ac)return;const s=rumore?ac.createBufferSource():ac.createOscillator(),v=ac.createGain();let q=s,freq=s.frequency;
+ if(rumore){s.buffer=fruscio();q=ac.createBiquadFilter();q.type='bandpass';q.Q.value=2.5;freq=q.frequency;s.connect(q)}else s.type=type;
+ freq.setValueAtTime(f,t);freq.exponentialRampToValueAtTime(to,t+d);
+ v.gain.setValueAtTime(.0001,t);v.gain.exponentialRampToValueAtTime(vol,t+(rumore?d*.35:.004));v.gain.exponentialRampToValueAtTime(.0001,t+d);q.connect(v);v.connect(ac.destination);s.start(t);s.stop(t+d+.02)}
+/* coltello: sibilo + tintinnio metallico. Barile: soffio cupo + legno */
+function throwSfx(barile,t=ac&&ac.currentTime){if(barile){fx(t,.22,0,300,900,.35,true);fx(t,.14,'triangle',190,80,.2);return}
+ fx(t,.16,0,1500,6500,.5,true);fx(t,.2,'sine',3150,3000,.07);fx(t,.13,'sine',4720,4600,.04)}
+/* colpo a segno */
+function hitSfx(t=ac&&ac.currentTime){fx(t,.07,0,900,350,.4,true);fx(t,.1,'square',210,70,.09)}
+/* una nota: cut = filtro passa-basso che si apre e richiude (suono scuro, da ottoni), att = attacco */
+function note(m,t,d,type,vol,o2={}){const o=ac.createOscillator(),v=ac.createGain(),att=o2.att||.012;o.type=type;o.frequency.value=hz(m);if(o2.det)o.detune.value=o2.det;
+ v.gain.setValueAtTime(.0001,t);v.gain.exponentialRampToValueAtTime(vol,t+att);v.gain.exponentialRampToValueAtTime(vol*(o2.hold||.3),t+Math.max(att+.01,d*.8));v.gain.exponentialRampToValueAtTime(.0001,t+d+.03);
+ if(o2.vib){const l=ac.createOscillator(),a=ac.createGain();l.frequency.value=5.5;a.gain.setValueAtTime(0,t);a.gain.linearRampToValueAtTime(16,t+d*.7);l.connect(a);a.connect(o.detune);l.start(t);l.stop(t+d)}
+ let q=o;if(o2.cut){q=ac.createBiquadFilter();q.type='lowpass';q.Q.value=1.2;q.frequency.setValueAtTime(o2.cut*.35,t);q.frequency.exponentialRampToValueAtTime(o2.cut,t+att+.06);q.frequency.exponentialRampToValueAtTime(o2.cut*.55,t+d);o.connect(q)}
+ q.connect(v);v.connect(musBus);if(o2.echo)v.connect(echo);o.start(t);o.stop(t+d+.05)}
+/* tamburo: colpo che scende di tono */
+function tom(t,da,a,d,vol){const o=ac.createOscillator(),v=ac.createGain();o.frequency.setValueAtTime(da,t);o.frequency.exponentialRampToValueAtTime(a,t+d*.7);
+ v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(v);v.connect(musBus);o.start(t);o.stop(t+d+.02)}
+function noise(t,d,f,type,vol){const s=ac.createBufferSource(),q=ac.createBiquadFilter(),v=ac.createGain();s.buffer=hiss;q.type=type;q.frequency.value=f;
+ v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.001,t+d);s.connect(q);q.connect(v);v.connect(musBus);s.start(t);s.stop(t+d+.02)}
+/* un sedicesimo del brano: i = posizione, t = istante, d = durata, fight = boss. Solo timbri da cabinato: onde quadre e triangolari */
+function tick(i,t,d,fight){const at=i%256,bar=at/16|0,k=at%16,[root,...tri]=PROG[bar],chorus=bar>7,m=LEAD[at];
+ /* melodia, raddoppiata un'ottava sotto per darle profondità */
+ if(m){const len=m[1]*d*.92,long=m[1]>3;note(m[0],t,len,'square',.042,{echo:true,vib:long,hold:long?.6:.45});
+  note(m[0],t,len,'square',.016,{det:12,hold:.45});note(m[0]-12,t,len,'square',.026,{hold:.5});
+  if(chorus)note(m[0]+12,t,len,'square',.011,{echo:true})}
+ /* arpeggio veloce */
+ note(tri[[0,1,2,1][k%4]]+(chorus?12:0),t,d*.8,'square',chorus?.013:.01);
+ /* basso profondo che rimbalza di ottava */
+ if(k%2===0){const n=root+(k===14?7:k%4?12:0);note(n,t,d*1.7,'triangle',.19,{hold:.6});note(n+12,t,d*1.3,'square',.022)}
+ /* batteria elettronica, con rullata a fine frase */
+ const fill=bar%4===3&&k>=12;
+ if(fight?k%4===0:(k===0||k===8||k===10))tom(t,160,42,.15,.3);
+ if(k===4||k===12||fill){noise(t,.12,1700,'bandpass',.15);tom(t,240,110,.08,.08)}
+ if(k%2===0||fight)noise(t,k===14?.09:.025,7500,'highpass',k%4===2?.045:.028);
+ if(at%128===0)noise(t,.35,4000,'highpass',.07)}
 function music(){if(!ac||!musicOn||!running||paused||ac.state!=='running'){nextT=0;return}
- if(!musBus){musBus=ac.createGain();musBus.gain.value=1;musBus.connect(ac.destination)}
+ if(!musBus)mixer();
  if(!nextT)nextT=ac.currentTime+.05;
- while(nextT<ac.currentTime+.25){const fight=boss.on&&boss.hp>0,d=fight?.12:.17,i=step%48,bar=i/6|0,k=i%6,m=MEL[i];
-  if(m){note(m,nextT,d*1.5,'square',.022);note(m,nextT,d*1.8,'triangle',.055)}
-  if(k===0||k===3)note(BASS[bar]+(k?7:0),nextT,d*2.2,'triangle',.13);
-  if(fight){note(BASS[bar]+(k%2?12:0),nextT,d*.8,'sawtooth',.03)}
-  else if(k===2||k===4)for(const c of CHORD[bar])note(c,nextT,d*1.3,'sine',.025);
-  step++;nextT+=d}}
+ while(nextT<ac.currentTime+.25){const fight=boss.on&&boss.hp>0,d=fight?PASSO_BOSS:PASSO;tick(step,nextT,d,fight);step++;nextT+=d}}
 setInterval(music,60);
 
 const canals=[[620,662],[1180,1224],[1830,1874]];
@@ -154,7 +202,7 @@ function update(dt){time+=dt;jumpQ-=dt;fireQ-=dt;p.inv-=dt;p.cd-=dt;
  const dir=keys.right-keys.left;if(dir)p.f=dir;if(aim)p.f=aim;p.vx=dir*95;
  if(jumpQ>0&&p.ground){p.vy=-305;p.ground=false;jumpQ=0;beep(260,.1,'square',520)}
  if((fireQ>0||keys.fire)&&p.cd<=0){fireQ=0;const oil=p.w==='oil';p.cd=oil?.55:.3;
-  shots.push({x:p.x+p.f*9,y:p.y-18,vx:p.f*(oil?150:260),vy:oil?-160:0,oil,l:oil?2:.9});beep(oil?180:700,.06,'triangle',oil?90:1000)}
+  shots.push({x:p.x+p.f*9,y:p.y-18,vx:p.f*(oil?150:260),vy:oil?-160:0,oil,l:oil?2:.9});throwSfx(oil)}
  const oy=p.y;p.vy+=800*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.ground=false;
  p.x=Math.max(camX+8,Math.min(LEN-12,p.x));if(boss.on&&boss.hp>0)p.x=Math.max(ARENA+10,p.x);
  if(p.vy>=0){for(const[a,y,w]of plats)if(p.x>a-5&&p.x<a+w+5&&oy<=y+.1&&p.y>=y){p.y=y;p.vy=0;p.ground=true}
@@ -192,9 +240,9 @@ function update(dt){time+=dt;jumpQ-=dt;fireQ-=dt;p.inv-=dt;p.cd-=dt;
   const dmg=s.oil?2:1,reach=s.fire?17:11;
   for(const f of foes){if(f.k==='r'||f.hp<=0||s.l<=0||(f.k==='z'&&f.rise<.35))continue;
    const cy=f.k==='z'?f.y-14:f.y-5;if(Math.abs(f.x-s.x)<reach&&Math.abs(cy-s.y)<19){if(s.fire){if(s.hit.has(f))continue;s.hit.add(f)}else s.l=0;
-    f.hp-=dmg;f.flash=.1;burst(s.x,s.y,'#ffc44d',5);if(f.hp<=0){score+=f.k==='c'?200:100;burst(f.x,cy,'#fff4dc',12);beep(130,.15,'square',60)}}}
+    f.hp-=dmg;f.flash=.1;hitSfx();burst(s.x,s.y,'#ffc44d',5);if(f.hp<=0){score+=f.k==='c'?200:100;burst(f.x,cy,'#fff4dc',12);beep(130,.15,'square',60)}}}
   if(boss.on&&boss.hp>0&&s.l>0&&Math.abs(boss.x-s.x)<22&&s.y>boss.y-58&&s.y<boss.y+4){
-   if(!(s.fire&&s.hit.has(boss))){if(s.fire)s.hit.add(boss);else s.l=0;boss.hp=Math.max(0,boss.hp-dmg);boss.flash=.1;burst(s.x,s.y,'#ffc44d',6);beep(190,.07);
+   if(!(s.fire&&s.hit.has(boss))){if(s.fire)s.hit.add(boss);else s.l=0;boss.hp=Math.max(0,boss.hp-dmg);boss.flash=.1;burst(s.x,s.y,'#ffc44d',6);hitSfx();
     if(boss.hp<=0){score+=2000;burst(boss.x,boss.y-30,'#ffc44d',60);foes=[];beep(500,1,'triangle',60)}}}}
  shots=shots.concat(flames).filter(s=>s.l>0&&s.x>camX-20&&s.x<camX+W+20);
 
