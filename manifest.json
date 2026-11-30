@@ -1,0 +1,16 @@
+{
+ "name": "La Ciurma Fantasma",
+ "short_name": "Ciurma",
+ "start_url": "./",
+ "display": "fullscreen",
+ "orientation": "landscape",
+ "background_color": "#2a1440",
+ "theme_color": "#2a1440",
+ "icons": [
+  {
+   "src": "icon.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}
